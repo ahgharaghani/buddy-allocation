@@ -1,0 +1,105 @@
+# Builds judge.o for every platform, checks that each one links with the
+# compiler students will use, and, when a v* tag is pushed, publishes the
+# objects as a GitHub Release.
+#
+# Make a release:
+#   git tag v1.0.0
+#   git push origin v1.0.0
+
+name: Judge
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build judge.o
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Build all platforms
+        run: sh scripts/build-judge.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: judge-objects
+          path: dist/*.o
+          if-no-files-found: error
+
+  link-test:
+    name: Link ${{ matrix.obj }} with ${{ matrix.cc }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,    obj: judge-x86_64-linux-gnu.o,   cc: gcc }
+          - { os: ubuntu-24.04-arm, obj: judge-aarch64-linux-gnu.o,  cc: gcc }
+          - { os: macos-latest,     obj: judge-aarch64-macos.o,      cc: clang }
+          - { os: macos-15-intel,   obj: judge-x86_64-macos.o,       cc: clang }
+          - { os: windows-latest,   obj: judge-x86_64-windows-gnu.o, cc: gcc,   msystem: UCRT64 }
+          - { os: windows-latest,   obj: judge-x86_64-windows-gnu.o, cc: clang, msystem: CLANG64 }
+    defaults:
+      run:
+        shell: ${{ matrix.msystem && 'msys2 {0}' || 'bash' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: judge-objects
+          path: dist
+
+      - uses: msys2/setup-msys2@v2
+        if: matrix.msystem
+        with:
+          msystem: ${{ matrix.msystem }}
+          pacboy: ${{ matrix.cc }}:p
+
+      # Follow the README's steps with the empty solution template. It
+      # allocates nothing, so every alloc must print DENIED.
+      - name: Compile, link and run
+        run: |
+          cp "dist/${{ matrix.obj }}" judge.o
+          ${{ matrix.cc }} -Wall -Wextra -c solution.c -o solution.o
+          ${{ matrix.cc }} solution.o judge.o -o judge
+          out=$(printf 'alloc 64\nfinalreport\n' | ./judge | tr -d '\r')
+          expected=$(printf 'DENIED\nBLOCKS 0')
+          echo "$out"
+          [ "$out" = "$expected" ]
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: link-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: judge-objects
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.o
+            buddy.h
+            solution.c

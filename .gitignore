@@ -1,0 +1,13 @@
+# Build output
+dist/
+*.o
+*.obj
+*.exe
+*.pdb
+judge
+.zig-cache/
+zig-out/
+
+# Reference solutions and hidden tests never go in this repo
+ref*.c
+hidden/

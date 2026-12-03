@@ -1,0 +1,10 @@
+alloc 100000
+alloc 64
+alloc 2000000
+alloc 1
+free 1
+finalreport
+free 0
+free 3
+checkleak
+finalreport
